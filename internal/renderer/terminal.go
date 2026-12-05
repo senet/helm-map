@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/senet/helm-map/internal/engine/graph"
 	"golang.org/x/term"
@@ -82,31 +83,35 @@ func (r *TerminalRenderer) renderNode(buf *bytes.Buffer, g *graph.Graph, n graph
 func (r *TerminalRenderer) formatNode(n graph.Node) string {
 	switch n.Kind {
 	case graph.NodeChart:
-		label := fmt.Sprintf("%s (Chart %s)", n.Name, n.Version)
+		label := fmt.Sprintf("%s (Chart %s)", sanitizeTerminal(n.Name), sanitizeTerminal(n.Version))
 		if n.Optional {
 			return r.color(colorDim, label)
 		}
 		return r.color(colorCyan, label)
 	case graph.NodeRelease:
-		label := fmt.Sprintf("%s (Release, %s)", n.Name, n.Namespace)
+		label := fmt.Sprintf("%s (Release, %s)", sanitizeTerminal(n.Name), sanitizeTerminal(n.Namespace))
 		return r.color(colorGreen, label)
 	case graph.NodeK8sResource:
-		label := n.Name
+		label := sanitizeTerminal(n.Name)
 		return r.color(colorYellow, label)
 	case graph.NodeImage:
-		return r.color(colorMagenta, n.Name)
+		return r.color(colorMagenta, sanitizeTerminal(n.Name))
 	default:
-		return n.Name
+		return sanitizeTerminal(n.Name)
 	}
 }
 
 func (r *TerminalRenderer) formatAnnotation(n graph.Node) string {
 	var parts []string
 	if n.Condition != "" {
-		parts = append(parts, fmt.Sprintf("[%s]", n.Condition))
+		parts = append(parts, fmt.Sprintf("[%s]", sanitizeTerminal(n.Condition)))
 	}
 	if len(n.Tags) > 0 {
-		parts = append(parts, fmt.Sprintf("[tags: %s]", strings.Join(n.Tags, ", ")))
+		tags := make([]string, len(n.Tags))
+		for i, tag := range n.Tags {
+			tags[i] = sanitizeTerminal(tag)
+		}
+		parts = append(parts, fmt.Sprintf("[tags: %s]", strings.Join(tags, ", ")))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -116,4 +121,22 @@ func (r *TerminalRenderer) formatAnnotation(n graph.Node) string {
 		return colorDim + ann + colorReset
 	}
 	return ann
+}
+
+// sanitizeTerminal prevents untrusted chart metadata from executing terminal
+// control sequences or rewriting the tree layout.
+func sanitizeTerminal(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if !unicode.IsControl(r) {
+			b.WriteRune(r)
+			continue
+		}
+		if r <= 0xff {
+			fmt.Fprintf(&b, `\\x%02X`, r)
+		} else {
+			fmt.Fprintf(&b, `\\u%04X`, r)
+		}
+	}
+	return b.String()
 }

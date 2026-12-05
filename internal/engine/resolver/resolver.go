@@ -3,6 +3,7 @@
 package resolver
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,11 +13,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ErrDependencyCycle is returned when a chart appears again in its active
+// dependency ancestry.
+var ErrDependencyCycle = errors.New("cyclic chart dependency")
+
 // ResolveConfig holds configuration for dependency resolution.
 type ResolveConfig struct {
 	ChartPath       string
 	MaxDepth        int  // 0 = unlimited
-	IncludeOptional bool // resolve conditional deps even if condition would disable them
+	IncludeOptional bool // retained for API compatibility; conditions are displayed, not evaluated
+	DryRun          bool // do not pull remote charts while resolving children
 }
 
 // ResolvedDep represents a single resolved chart dependency.
@@ -26,6 +32,7 @@ type ResolvedDep struct {
 	Repository string        `json:"repository"`
 	Condition  string        `json:"condition,omitempty"`
 	Tags       []string      `json:"tags,omitempty"`
+	Alias      string        `json:"alias,omitempty"`
 	Children   []ResolvedDep `json:"children,omitempty"`
 }
 
@@ -69,7 +76,7 @@ func Resolve(cfg ResolveConfig) ([]ResolvedDep, *ChartMetadata, error) {
 	// Check if the path is a local directory
 	info, err := os.Stat(chartPath)
 	if err == nil && info.IsDir() {
-		return resolveAt(chartPath, cfg.MaxDepth, 0)
+		return resolveAt(chartPath, cfg.MaxDepth, 0, cfg.DryRun, make(map[string]bool))
 	}
 
 	tempDir, tmpErr := os.MkdirTemp("", "helm-map-*")
@@ -77,7 +84,7 @@ func Resolve(cfg ResolveConfig) ([]ResolvedDep, *ChartMetadata, error) {
 		return nil, nil, fmt.Errorf("creating temp dir: %w", tmpErr)
 	}
 	// Note: since we might resolve recursively, we need to carefully manage the temp dir.
-	// But actually, resolveAt reads everything into memory (ResolvedDep, ChartMetadata), 
+	// But actually, resolveAt reads everything into memory (ResolvedDep, ChartMetadata),
 	// so the temp dir can be cleaned up after resolveAt returns.
 	defer os.RemoveAll(tempDir)
 
@@ -87,27 +94,22 @@ func Resolve(cfg ResolveConfig) ([]ResolvedDep, *ChartMetadata, error) {
 		if output, tarErr := cmd.CombinedOutput(); tarErr != nil {
 			return nil, nil, fmt.Errorf("untarring local chart archive %s: %w\n%s", chartPath, tarErr, string(output))
 		}
-		
+
 		entries, dirErr := os.ReadDir(tempDir)
 		if dirErr != nil || len(entries) == 0 {
 			return nil, nil, fmt.Errorf("could not find chart directory in archive")
 		}
-		
+
 		for _, entry := range entries {
 			if entry.IsDir() {
-				return resolveAt(filepath.Join(tempDir, entry.Name()), cfg.MaxDepth, 0)
+				return resolveAt(filepath.Join(tempDir, entry.Name()), cfg.MaxDepth, 0, cfg.DryRun, make(map[string]bool))
 			}
 		}
 		return nil, nil, fmt.Errorf("no directory found inside chart archive %s", chartPath)
 	}
 
 	// It's not a local path, attempt to pull it as a remote chart
-	ref := chartPath
-	version := ""
-	if parts := strings.Split(ref, ":"); len(parts) == 2 {
-		ref = parts[0]
-		version = parts[1]
-	}
+	ref, version := splitChartRef(chartPath)
 
 	args := []string{"pull", ref, "--untar", "--untardir", tempDir}
 	if version != "" {
@@ -122,11 +124,24 @@ func Resolve(cfg ResolveConfig) ([]ResolvedDep, *ChartMetadata, error) {
 	// The untarred chart will be in tempDir/<chart-name>
 	nameParts := strings.Split(ref, "/")
 	chartName := nameParts[len(nameParts)-1]
-	
-	return resolveAt(filepath.Join(tempDir, chartName), cfg.MaxDepth, 0)
+
+	return resolveAt(filepath.Join(tempDir, chartName), cfg.MaxDepth, 0, cfg.DryRun, make(map[string]bool))
 }
 
-func resolveAt(chartPath string, maxDepth, currentDepth int) ([]ResolvedDep, *ChartMetadata, error) {
+func resolveAt(chartPath string, maxDepth, currentDepth int, dryRun bool, ancestors map[string]bool) ([]ResolvedDep, *ChartMetadata, error) {
+	canonicalPath, err := filepath.Abs(chartPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolving chart path: %w", err)
+	}
+	if resolvedPath, evalErr := filepath.EvalSymlinks(canonicalPath); evalErr == nil {
+		canonicalPath = resolvedPath
+	}
+	if ancestors[canonicalPath] {
+		return nil, nil, fmt.Errorf("%w at %s", ErrDependencyCycle, canonicalPath)
+	}
+	ancestors[canonicalPath] = true
+	defer delete(ancestors, canonicalPath)
+
 	meta, err := readChartMetadata(chartPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading chart metadata at %s: %w", chartPath, err)
@@ -154,13 +169,18 @@ func resolveAt(chartPath string, maxDepth, currentDepth int) ([]ResolvedDep, *Ch
 			Repository: dep.Repository,
 			Condition:  dep.Condition,
 			Tags:       dep.Tags,
+			Alias:      dep.Alias,
 		}
 
 		// Recurse into children if depth allows.
 		if maxDepth == 0 || currentDepth+1 < maxDepth {
-			childPath := findChildChartPath(chartPath, dep, rd.Version)
+			childPath, cleanup := findChildChartPath(chartPath, dep, rd.Version, dryRun)
 			if childPath != "" {
-				children, _, err := resolveAt(childPath, maxDepth, currentDepth+1)
+				children, _, err := resolveAt(childPath, maxDepth, currentDepth+1, dryRun, ancestors)
+				cleanup()
+				if errors.Is(err, ErrDependencyCycle) {
+					return nil, nil, err
+				}
 				if err == nil {
 					rd.Children = children
 				}
@@ -171,6 +191,22 @@ func resolveAt(chartPath string, maxDepth, currentDepth int) ([]ResolvedDep, *Ch
 	}
 
 	return resolved, meta, nil
+}
+
+// splitChartRef separates the conventional repo/chart:version form without
+// corrupting URL schemes, OCI references, or registry ports. Helm natively
+// understands tags embedded in URL and OCI references, so those are passed
+// through unchanged.
+func splitChartRef(ref string) (string, string) {
+	if strings.Contains(ref, "://") {
+		return ref, ""
+	}
+	lastSlash := strings.LastIndex(ref, "/")
+	lastColon := strings.LastIndex(ref, ":")
+	if lastColon > lastSlash {
+		return ref[:lastColon], ref[lastColon+1:]
+	}
+	return ref, ""
 }
 
 func readChartMetadata(chartPath string) (*ChartMetadata, error) {
@@ -230,27 +266,32 @@ func resolveVersion(dep Dependency, lockMap map[string]LockDep) string {
 	return dep.Version
 }
 
-func findChildChartPath(parentPath string, dep Dependency, lockedVersion string) string {
+func findChildChartPath(parentPath string, dep Dependency, lockedVersion string, dryRun bool) (string, func()) {
+	noCleanup := func() {}
 	// Check for file:// local dependency.
 	if len(dep.Repository) > 7 && dep.Repository[:7] == "file://" {
 		rel := dep.Repository[7:]
 		abs := filepath.Join(parentPath, rel)
 		if info, err := os.Stat(abs); err == nil && info.IsDir() {
-			return abs
+			return abs, noCleanup
 		}
 	}
 
 	// Check for unpacked subchart in charts/ directory.
-	subPath := filepath.Join(parentPath, "charts", dep.Name)
+	subchartName := dep.Name
+	if dep.Alias != "" {
+		subchartName = dep.Alias
+	}
+	subPath := filepath.Join(parentPath, "charts", subchartName)
 	if info, err := os.Stat(subPath); err == nil && info.IsDir() {
-		return subPath
+		return subPath, noCleanup
 	}
 
 	// For remote repositories (oci:// or http(s)://), attempt to pull the chart to a temp directory
-	if dep.Repository != "" && !strings.HasPrefix(dep.Repository, "file://") {
+	if !dryRun && dep.Repository != "" && !strings.HasPrefix(dep.Repository, "file://") {
 		tempDir, err := os.MkdirTemp("", "helm-map-dep-*")
 		if err != nil {
-			return "" // Silently fail to resolve remote children if temp dir fails
+			return "", noCleanup // Silently fail to resolve remote children if temp dir fails
 		}
 
 		version := lockedVersion
@@ -272,9 +313,10 @@ func findChildChartPath(parentPath string, dep Dependency, lockedVersion string)
 
 		cmd := exec.Command("helm", args...)
 		if err := cmd.Run(); err == nil {
-			return filepath.Join(tempDir, dep.Name)
+			return filepath.Join(tempDir, dep.Name), func() { _ = os.RemoveAll(tempDir) }
 		}
+		_ = os.RemoveAll(tempDir)
 	}
 
-	return ""
+	return "", noCleanup
 }

@@ -2,7 +2,11 @@
 // used to represent Helm chart dependencies, releases, and Kubernetes resources.
 package graph
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+)
 
 // NodeKind represents the type of a node in the graph.
 type NodeKind string
@@ -78,6 +82,17 @@ func (g *Graph) NodeByID(id string) *Node {
 // ChartNodeID returns a stable node ID for a chart dependency.
 func ChartNodeID(name, version string) string {
 	return "chart:" + name + ":" + version
+}
+
+// DependencyNodeID identifies a dependency instance. Chart name and version
+// alone are insufficient: Helm permits aliases and charts with the same name
+// and version from different repositories.
+func DependencyNodeID(name, version, repository, alias string) string {
+	if repository == "" && alias == "" {
+		return ChartNodeID(name, version)
+	}
+	sum := sha256.Sum256([]byte(repository + "\x00" + alias))
+	return ChartNodeID(name, version) + ":" + hex.EncodeToString(sum[:8])
 }
 
 // ReleaseNodeID returns a stable node ID for a Helm release.

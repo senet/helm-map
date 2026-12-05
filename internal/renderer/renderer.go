@@ -26,6 +26,16 @@ type Renderer interface {
 	Render(g *graph.Graph) ([]byte, error)
 }
 
+// IsSupportedFormat reports whether f is a chart graph output format.
+func IsSupportedFormat(f Format) bool {
+	switch f {
+	case FormatTerminal, FormatDOT, FormatSVG, FormatJSON:
+		return true
+	default:
+		return false
+	}
+}
+
 // New creates a renderer for the given format.
 func New(f Format, opts Options) Renderer {
 	switch f {

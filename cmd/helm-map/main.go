@@ -47,7 +47,7 @@ for live releases. Output formats: terminal tree, DOT, SVG, JSON.`,
 	pf.Int("depth", 0, "Max dependency depth (0 = unlimited)")
 	pf.Bool("with-images", false, "Include container images in the graph (Phase 2 Preview)")
 	_ = pf.MarkHidden("with-images")
-	pf.Bool("dry-run", false, "Resolve deps without hitting cluster")
+	pf.Bool("dry-run", false, "Resolve local deps without pulling remote child charts")
 	pf.StringP("namespace", "n", "", "Override namespace")
 	pf.String("kubeconfig", "", "Override kubeconfig path")
 	pf.String("kube-context", "", "Override Kubernetes context")
@@ -92,6 +92,7 @@ func runChart(cmd *cobra.Command, args []string) error {
 	deps, meta, err := resolver.Resolve(resolver.ResolveConfig{
 		ChartPath: chartPath,
 		MaxDepth:  cfg.Depth,
+		DryRun:    cfg.DryRun,
 	})
 	if err != nil {
 		return fmt.Errorf("resolving dependencies: %w", err)
@@ -101,6 +102,9 @@ func runChart(cmd *cobra.Command, args []string) error {
 		PluginVersion: version,
 	})
 
+	if !renderer.IsSupportedFormat(renderer.Format(cfg.Output)) {
+		return fmt.Errorf("unsupported output format %q (expected terminal, dot, svg, or json)", cfg.Output)
+	}
 	r := renderer.New(renderer.Format(cfg.Output), renderer.Options{
 		WithImages: cfg.WithImages,
 	})
@@ -131,6 +135,7 @@ func runDeps(cmd *cobra.Command, args []string) error {
 	deps, _, err := resolver.Resolve(resolver.ResolveConfig{
 		ChartPath: chartPath,
 		MaxDepth:  cfg.Depth,
+		DryRun:    cfg.DryRun,
 	})
 	if err != nil {
 		return fmt.Errorf("resolving dependencies: %w", err)
@@ -144,6 +149,9 @@ func runDeps(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Fprintln(os.Stdout, string(data))
 		return nil
+	}
+	if cfg.Output != "terminal" {
+		return fmt.Errorf("unsupported output format %q for deps (expected terminal or json)", cfg.Output)
 	}
 
 	// Table output.

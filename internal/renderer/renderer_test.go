@@ -110,6 +110,22 @@ func TestTerminalRenderer_EmptyGraph(t *testing.T) {
 	}
 }
 
+func TestTerminalRenderer_EscapesControlCharacters(t *testing.T) {
+	g := graph.BuildFromDeps(nil, "evil\x1b]52;c;payload\a", "1.0.0", graph.BuildConfig{PluginVersion: "test"})
+	r := renderer.New(renderer.FormatTerminal, renderer.Options{NoColor: true})
+
+	out, err := r.Render(g)
+	if err != nil {
+		t.Fatalf("render error: %v", err)
+	}
+	if strings.ContainsRune(string(out), '\x1b') {
+		t.Fatalf("terminal escape byte was emitted: %q", out)
+	}
+	if !strings.Contains(string(out), `\x1B`) {
+		t.Fatalf("expected escaped control byte, got %q", out)
+	}
+}
+
 // ── DOT renderer tests ───────────────────────────────────────────────────────
 
 func TestDOTRenderer_ValidStructure(t *testing.T) {

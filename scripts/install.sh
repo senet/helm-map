@@ -39,28 +39,36 @@ install_from_release() {
     return 1
   fi
 
-  # Download checksums and verify.
-  curl -sSL -o "${TMPDIR}/checksums.txt" "$CHECKSUM_URL" 2>/dev/null || true
-  if [ -f "${TMPDIR}/checksums.txt" ]; then
-    EXPECTED_HASH="$(grep "${ARCHIVE_NAME}" "${TMPDIR}/checksums.txt" | awk '{print $1}')"
-    if [ -n "$EXPECTED_HASH" ]; then
-      if command -v sha256sum >/dev/null 2>&1; then
-        ACTUAL_HASH="$(sha256sum "${TMPDIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
-      elif command -v shasum >/dev/null 2>&1; then
-        ACTUAL_HASH="$(shasum -a 256 "${TMPDIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
-      else
-        echo "Warning: no sha256sum or shasum found, skipping checksum verification." >&2
-        ACTUAL_HASH=""
-      fi
-      if [ -n "$ACTUAL_HASH" ] && [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
-        echo "Checksum verification failed!" >&2
-        echo "  Expected: $EXPECTED_HASH" >&2
-        echo "  Actual:   $ACTUAL_HASH" >&2
-        exit 1
-      fi
-      [ -n "$ACTUAL_HASH" ] && echo "Checksum verified."
-    fi
+  # A checksum is an installation requirement.  Do not execute an archive when
+  # the manifest is missing, malformed, or cannot be checked locally.
+  if ! curl -fsSL -o "${TMPDIR}/checksums.txt" "$CHECKSUM_URL"; then
+    echo "Failed to download release checksums." >&2
+    return 1
   fi
+  EXPECTED_HASH="$(awk -v file="$ARCHIVE_NAME" '$2 == file { count++; hash = $1 } END { if (count == 1) print hash; else exit 1 }' "${TMPDIR}/checksums.txt")" || {
+    echo "Expected exactly one checksum entry for ${ARCHIVE_NAME}." >&2
+    return 1
+  }
+  if ! [[ "$EXPECTED_HASH" =~ ^[[:xdigit:]]{64}$ ]]; then
+    echo "Invalid SHA-256 checksum for ${ARCHIVE_NAME}." >&2
+    return 1
+  fi
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(sha256sum "${TMPDIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(shasum -a 256 "${TMPDIR}/${ARCHIVE_NAME}" | awk '{print $1}')"
+  else
+    echo "A SHA-256 utility (sha256sum or shasum) is required." >&2
+    return 1
+  fi
+  if [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
+    echo "Checksum verification failed!" >&2
+    echo "  Expected: $EXPECTED_HASH" >&2
+    echo "  Actual:   $ACTUAL_HASH" >&2
+    return 1
+  fi
+  echo "Checksum verified."
 
   # Extract and install.
   mkdir -p "${HELM_PLUGIN_DIR}/bin"

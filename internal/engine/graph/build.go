@@ -45,12 +45,16 @@ func BuildFromDeps(deps []resolver.ResolvedDep, rootName, rootVersion string, cf
 
 func (g *Graph) addDepsRecursive(parentID string, deps []resolver.ResolvedDep, seen map[string]bool) {
 	for _, dep := range deps {
-		childID := ChartNodeID(dep.Name, dep.Version)
+		childID := DependencyNodeID(dep.Name, dep.Version, dep.Repository, dep.Alias)
+		displayName := dep.Name
+		if dep.Alias != "" {
+			displayName = dep.Alias
+		}
 		optional := dep.Condition != "" || len(dep.Tags) > 0
 		g.addNode(Node{
 			ID:         childID,
 			Kind:       NodeChart,
-			Name:       dep.Name,
+			Name:       displayName,
 			Version:    dep.Version,
 			Repository: dep.Repository,
 			Optional:   optional,

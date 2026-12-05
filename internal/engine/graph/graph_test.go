@@ -226,3 +226,17 @@ func TestDeduplication(t *testing.T) {
 		t.Errorf("expected 4 edges, got %d", len(g.Edges))
 	}
 }
+
+func TestDependencyNodeID_DistinguishesRepositoryAndAlias(t *testing.T) {
+	base := graph.DependencyNodeID("redis", "1.0.0", "", "")
+	fromRepoA := graph.DependencyNodeID("redis", "1.0.0", "https://a.example/charts", "")
+	fromRepoB := graph.DependencyNodeID("redis", "1.0.0", "https://b.example/charts", "")
+	aliased := graph.DependencyNodeID("redis", "1.0.0", "https://a.example/charts", "cache")
+
+	if base != graph.ChartNodeID("redis", "1.0.0") {
+		t.Errorf("unqualified dependency ID changed: %q", base)
+	}
+	if fromRepoA == fromRepoB || fromRepoA == aliased || fromRepoB == aliased {
+		t.Errorf("dependency IDs must distinguish repository and alias: %q %q %q", fromRepoA, fromRepoB, aliased)
+	}
+}

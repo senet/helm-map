@@ -33,6 +33,16 @@ func Defaults() Config {
 func InitViper() {
 	viper.SetEnvPrefix("HELM_MAP")
 	viper.AutomaticEnv()
+	// Bind the documented, underscore-separated environment names explicitly.
+	// AutomaticEnv alone would look for camel-cased keys such as
+	// HELM_MAP_WITHIMAGES instead of HELM_MAP_WITH_IMAGES.
+	_ = viper.BindEnv("output", "HELM_MAP_OUTPUT")
+	_ = viper.BindEnv("depth", "HELM_MAP_DEPTH")
+	_ = viper.BindEnv("withImages", "HELM_MAP_WITH_IMAGES")
+	_ = viper.BindEnv("dryRun", "HELM_MAP_DRY_RUN")
+	_ = viper.BindEnv("namespace", "HELM_MAP_NAMESPACE")
+	_ = viper.BindEnv("kubeconfig", "HELM_MAP_KUBECONFIG")
+	_ = viper.BindEnv("kubeContext", "HELM_MAP_KUBE_CONTEXT")
 
 	// Config file location: $HELM_DATA_HOME/helm-map/config.yaml
 	dataHome := os.Getenv("HELM_DATA_HOME")

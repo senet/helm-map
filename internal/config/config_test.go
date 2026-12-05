@@ -1,0 +1,21 @@
+package config
+
+import (
+	"testing"
+
+	"github.com/spf13/viper"
+)
+
+func TestDocumentedEnvironmentVariableNames(t *testing.T) {
+	t.Setenv("HELM_MAP_WITH_IMAGES", "true")
+	t.Setenv("HELM_MAP_DRY_RUN", "true")
+	t.Setenv("HELM_MAP_KUBE_CONTEXT", "test-context")
+	viper.Reset()
+	InitViper()
+	t.Cleanup(viper.Reset)
+
+	cfg := Load()
+	if !cfg.WithImages || !cfg.DryRun || cfg.KubeContext != "test-context" {
+		t.Fatalf("documented environment variables were not loaded: %#v", cfg)
+	}
+}

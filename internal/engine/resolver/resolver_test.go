@@ -1,12 +1,24 @@
 package resolver_test
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/senet/helm-map/internal/engine/resolver"
 )
+
+func writeChart(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatalf("creating chart directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "Chart.yaml"), []byte(contents), 0o644); err != nil {
+		t.Fatalf("writing Chart.yaml: %v", err)
+	}
+}
 
 func testdataDir() string {
 	_, f, _, _ := runtime.Caller(0)
@@ -191,5 +203,32 @@ func TestResolve_MissingChart(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("expected error for nonexistent chart, got nil")
+	}
+}
+
+func TestResolve_DetectsFileDependencyCycle(t *testing.T) {
+	chartDir := t.TempDir()
+	writeChart(t, chartDir, "apiVersion: v2\nname: cycle\nversion: 1.0.0\ndependencies:\n  - name: cycle\n    version: 1.0.0\n    repository: file://.\n")
+
+	_, _, err := resolver.Resolve(resolver.ResolveConfig{ChartPath: chartDir})
+	if !errors.Is(err, resolver.ErrDependencyCycle) {
+		t.Fatalf("expected dependency cycle error, got %v", err)
+	}
+}
+
+func TestResolve_AliasFindsUnpackedSubchart(t *testing.T) {
+	chartDir := t.TempDir()
+	writeChart(t, chartDir, "apiVersion: v2\nname: parent\nversion: 1.0.0\ndependencies:\n  - name: source-chart\n    alias: instance-chart\n    version: 1.0.0\n")
+	writeChart(t, filepath.Join(chartDir, "charts", "instance-chart"), "apiVersion: v2\nname: source-chart\nversion: 1.0.0\ndependencies:\n  - name: nested\n    version: 1.0.0\n")
+
+	deps, _, err := resolver.Resolve(resolver.ResolveConfig{ChartPath: chartDir})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(deps) != 1 || deps[0].Alias != "instance-chart" {
+		t.Fatalf("expected aliased dependency, got %#v", deps)
+	}
+	if len(deps[0].Children) != 1 || deps[0].Children[0].Name != "nested" {
+		t.Fatalf("expected nested dependency through alias, got %#v", deps[0].Children)
 	}
 }
