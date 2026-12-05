@@ -9,6 +9,7 @@ bin/
 
 # Test
 coverage.out
+coverage.txt
 *.test
 
 # OS
