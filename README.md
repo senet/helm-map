@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/senet/helm-map/actions/workflows/ci.yml/badge.svg)](https://github.com/senet/helm-map/actions/workflows/ci.yml)
 [![Release](https://github.com/senet/helm-map/actions/workflows/release.yml/badge.svg)](https://github.com/senet/helm-map/actions/workflows/release.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/senet/helm-map)](https://goreportcard.com/report/github.com/senet/helm-map)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/senet/helm-map)](go.mod)
 [![License](https://img.shields.io/github/license/senet/helm-map)](LICENSE)
 
 A Helm plugin that visualises chart dependency trees and release resource maps.
