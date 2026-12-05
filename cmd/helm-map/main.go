@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"text/tabwriter"
 
@@ -22,13 +23,24 @@ var (
 )
 
 func main() {
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// execute runs the CLI with the given arguments and writers. It returns the
+// process exit code so the command tree can be exercised from tests without
+// calling os.Exit directly.
+func execute(args []string, stdout, stderr io.Writer) int {
 	config.InitViper()
 
-	rootCmd := newRootCmd()
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	root := newRootCmd()
+	root.SetArgs(args)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	if err := root.Execute(); err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
+	return 0
 }
 
 func newRootCmd() *cobra.Command {
@@ -113,7 +125,7 @@ func runChart(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("rendering: %w", err)
 	}
 
-	fmt.Fprint(os.Stdout, string(out))
+	fmt.Fprint(cmd.OutOrStdout(), string(out))
 	return nil
 }
 
@@ -147,7 +159,7 @@ func runDeps(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stdout, string(data))
+		fmt.Fprintln(cmd.OutOrStdout(), string(data))
 		return nil
 	}
 	if cfg.Output != "terminal" {
@@ -156,7 +168,7 @@ func runDeps(cmd *cobra.Command, args []string) error {
 
 	// Table output.
 	flat := flattenDeps(deps)
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tVERSION\tREPOSITORY\tCONDITION\tTAGS")
 	for _, d := range flat {
 		tags := ""
@@ -242,7 +254,7 @@ func newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "Print plugin version",
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Printf("helm-map %s (commit: %s, built: %s)\n", version, commit, date)
+			fmt.Fprintf(cmd.OutOrStdout(), "helm-map %s (commit: %s, built: %s)\n", version, commit, date)
 		},
 	}
 }
