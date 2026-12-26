@@ -62,13 +62,19 @@ func (g *Graph) addDepsRecursive(parentID string, deps []resolver.ResolvedDep, s
 			Tags:       dep.Tags,
 		}, seen)
 
-		g.Edges = append(g.Edges, Edge{
-			From:      parentID,
-			To:        childID,
-			Rel:       EdgeDependsOn,
-			Condition: dep.Condition,
-			Tags:      dep.Tags,
-		})
+		// A chart shared by several parents is walked once per parent, but its
+		// own dependencies must be linked only once.
+		edgeKey := parentID + "\x00" + childID
+		if !seen[edgeKey] {
+			seen[edgeKey] = true
+			g.Edges = append(g.Edges, Edge{
+				From:      parentID,
+				To:        childID,
+				Rel:       EdgeDependsOn,
+				Condition: dep.Condition,
+				Tags:      dep.Tags,
+			})
+		}
 
 		if len(dep.Children) > 0 {
 			g.addDepsRecursive(childID, dep.Children, seen)

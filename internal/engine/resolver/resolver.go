@@ -163,13 +163,18 @@ func resolveAt(chartPath string, cfg ResolveConfig, currentDepth int, ancestors 
 
 	// Try to read lock file for pinned versions.
 	lock, _ := readLockFile(chartPath)
-	lockMap := buildLockMap(lock)
+	locked := lockedVersions(deps, lock)
 
 	var resolved []ResolvedDep
-	for _, dep := range deps {
+	for i, dep := range deps {
+		// Without a locked version, the constraint stands in for it.
+		version, isLocked := locked[i], locked[i] != ""
+		if !isLocked {
+			version = dep.Version
+		}
 		rd := ResolvedDep{
 			Name:       dep.Name,
-			Version:    resolveVersion(dep, lockMap),
+			Version:    version,
 			Repository: dep.Repository,
 			Condition:  dep.Condition,
 			Tags:       dep.Tags,
@@ -178,8 +183,7 @@ func resolveAt(chartPath string, cfg ResolveConfig, currentDepth int, ancestors 
 
 		// Recurse into children if depth allows.
 		if cfg.MaxDepth == 0 || currentDepth+1 < cfg.MaxDepth {
-			_, locked := lockMap[dep.Name]
-			childPath, cleanup, err := findChildChartPath(chartPath, dep, rd.Version, locked, cfg.DryRun)
+			childPath, cleanup, err := findChildChartPath(chartPath, dep, version, isLocked, cfg.DryRun)
 			if childPath != "" {
 				rd.Children, _, err = resolveAt(childPath, cfg, currentDepth+1, ancestors)
 				cleanup()
@@ -262,23 +266,27 @@ func readLockFile(chartPath string) (*LockFile, error) {
 	return &lock, nil
 }
 
-func buildLockMap(lock *LockFile) map[string]LockDep {
-	m := make(map[string]LockDep)
+// lockedVersions returns the locked version of each dependency, or "" where the
+// lock file has none. A chart may depend on the same chart more than once under
+// different aliases, and lock entries carry no alias. Helm writes them in the
+// order of the dependencies, so the nth entry for a name belongs to the nth
+// dependency with that name.
+func lockedVersions(deps []Dependency, lock *LockFile) []string {
+	versions := make([]string, len(deps))
 	if lock == nil {
-		return m
+		return versions
 	}
+	byName := make(map[string][]string)
 	for _, d := range lock.Dependencies {
-		m[d.Name] = d
+		byName[d.Name] = append(byName[d.Name], d.Version)
 	}
-	return m
-}
-
-func resolveVersion(dep Dependency, lockMap map[string]LockDep) string {
-	if locked, ok := lockMap[dep.Name]; ok {
-		return locked.Version
+	for i, dep := range deps {
+		if entries := byName[dep.Name]; len(entries) > 0 {
+			versions[i] = entries[0]
+			byName[dep.Name] = entries[1:]
+		}
 	}
-	// Fall back to the constraint as the "resolved" version.
-	return dep.Version
+	return versions
 }
 
 // findChildChartPath locates the chart that dep refers to: a file:// directory,
@@ -303,17 +311,26 @@ func findChildChartPath(parentPath string, dep Dependency, version string, locke
 	if dep.Alias != "" {
 		subchartNames = append(subchartNames, dep.Alias)
 	}
+	unpacked := ""
 	for _, name := range subchartNames {
 		subPath := filepath.Join(parentPath, "charts", name)
 		if info, err := os.Stat(subPath); err == nil && info.IsDir() {
-			return subPath, noCleanup, nil
+			unpacked = subPath
+			break
 		}
 	}
 
 	// Check for a packaged subchart, which is how `helm dependency build` and
 	// `helm dependency update` save charts.
 	archives, problems := findPackagedCharts(parentPath, dep.Name)
-	if archive := pickPackagedChart(archives, version, locked); archive != nil {
+	archive := pickPackagedChart(archives, version, locked)
+
+	// An unpacked chart wins, unless it's another version of a chart that is
+	// also packaged in the version we need.
+	if unpacked != "" && (archive == nil || !sameVersion(archive.version, version) || unpackedHasVersion(unpacked, version)) {
+		return unpacked, noCleanup, nil
+	}
+	if archive != nil {
 		dir, cleanup, err := unpackChart(archive.path)
 		if err == nil {
 			return dir, cleanup, nil
@@ -343,7 +360,7 @@ func findChildChartPath(parentPath string, dep Dependency, version string, locke
 // ^1.2.0, so an exact match is preferred and a lone archive is accepted.
 func pickPackagedChart(archives []packagedChart, version string, locked bool) *packagedChart {
 	for i := range archives {
-		if strings.TrimPrefix(archives[i].version, "v") == strings.TrimPrefix(version, "v") {
+		if sameVersion(archives[i].version, version) {
 			return &archives[i]
 		}
 	}
@@ -351,6 +368,15 @@ func pickPackagedChart(archives []packagedChart, version string, locked bool) *p
 		return &archives[0]
 	}
 	return nil
+}
+
+func sameVersion(a, b string) bool {
+	return strings.TrimPrefix(a, "v") == strings.TrimPrefix(b, "v")
+}
+
+func unpackedHasVersion(chartPath, version string) bool {
+	meta, err := readChartMetadata(chartPath)
+	return err == nil && sameVersion(meta.Version, version)
 }
 
 // unpackChart extracts a packaged chart to a temporary directory.

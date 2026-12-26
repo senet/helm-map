@@ -213,3 +213,48 @@ func TestResolve_WarnsWhenChartCannotBeLoaded(t *testing.T) {
 		})
 	}
 }
+
+func TestResolve_SameChartInTwoVersions(t *testing.T) {
+	dep := func(alias, version string) string {
+		return "  - name: redis\n    alias: " + alias + "\n    version: " + version + "\n    repository: https://example.com/charts\n"
+	}
+	entry := func(version string) string {
+		return "  - name: redis\n    version: " + version + "\n    repository: https://example.com/charts\n"
+	}
+	parent := "apiVersion: v2\nname: parent\nversion: 1.0.0\ndependencies:\n" + dep("cache", "^1.0.0") + dep("queue", "^2.0.0")
+
+	for _, tc := range []struct {
+		name, lock string
+		unpackOld  bool
+		want       string
+	}{
+		{name: "locked", lock: entry("1.5.0") + entry("2.5.0"), want: "cache 1.5.0 old, queue 2.5.0 new"},
+		{name: "one unpacked", lock: entry("1.5.0") + entry("2.5.0"), unpackOld: true, want: "cache 1.5.0 old, queue 2.5.0 new"},
+		// The lock predates the second dependency, so its range is shown.
+		{name: "stale lock", lock: entry("1.5.0"), want: "cache 1.5.0 old, queue ^2.0.0 "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chartDir := t.TempDir()
+			writeFile(t, filepath.Join(chartDir, "Chart.yaml"), parent)
+			writeFile(t, filepath.Join(chartDir, "Chart.lock"), "dependencies:\n"+tc.lock)
+			for version, child := range map[string]string{"1.5.0": "old", "2.5.0": "new"} {
+				metadata := chartYAML("redis", version, child)
+				if tc.unpackOld && child == "old" {
+					writeFile(t, filepath.Join(chartDir, "charts", "redis", "Chart.yaml"), metadata)
+					continue
+				}
+				writeFile(t, filepath.Join(chartDir, "charts", "redis-"+version+".tgz"),
+					packChart(t, archiveEntry{name: "redis/Chart.yaml", body: metadata}))
+			}
+
+			deps, _ := resolveWithWarnings(t, chartDir, true)
+			var got []string
+			for _, d := range deps {
+				got = append(got, d.Alias+" "+d.Version+" "+childNames(d.Children))
+			}
+			if joined := strings.Join(got, ", "); joined != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, joined)
+			}
+		})
+	}
+}

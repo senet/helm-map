@@ -24,6 +24,15 @@ esac
 DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/v${PLUGIN_VERSION}/${PROJECT_NAME}_${OS}_${ARCH}.tar.gz"
 CHECKSUM_URL="https://github.com/${GITHUB_REPO}/releases/download/v${PLUGIN_VERSION}/checksums.txt"
 
+# Windows binaries need .exe, and Helm passes a Windows path there.
+EXE=""
+if [ "$OS" = "windows" ]; then
+  EXE=".exe"
+  if command -v cygpath >/dev/null 2>&1; then
+    HELM_PLUGIN_DIR="$(cygpath -u "$HELM_PLUGIN_DIR")"
+  fi
+fi
+
 echo "Installing helm-map v${PLUGIN_VERSION} for ${OS}/${ARCH}..."
 
 install_from_release() {
@@ -73,7 +82,7 @@ install_from_release() {
   # Extract and install.
   mkdir -p "${HELM_PLUGIN_DIR}/bin"
   tar -xzf "${TMPDIR}/${ARCHIVE_NAME}" -C "${HELM_PLUGIN_DIR}/bin"
-  chmod +x "${HELM_PLUGIN_DIR}/bin/${PROJECT_NAME}"
+  chmod +x "${HELM_PLUGIN_DIR}/bin/${PROJECT_NAME}${EXE}"
 }
 
 build_from_source() {
@@ -84,7 +93,7 @@ build_from_source() {
   fi
   mkdir -p "${HELM_PLUGIN_DIR}/bin"
   cd "${HELM_PLUGIN_DIR}"
-  go build -o "${HELM_PLUGIN_DIR}/bin/${PROJECT_NAME}" \
+  go build -o "${HELM_PLUGIN_DIR}/bin/${PROJECT_NAME}${EXE}" \
     -ldflags "-X main.version=${PLUGIN_VERSION}" \
     ./cmd/helm-map/
   echo "Built from source successfully."
