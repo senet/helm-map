@@ -105,6 +105,7 @@ func runChart(cmd *cobra.Command, args []string) error {
 		ChartPath: chartPath,
 		MaxDepth:  cfg.Depth,
 		DryRun:    cfg.DryRun,
+		Warn:      warnTo(cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return fmt.Errorf("resolving dependencies: %w", err)
@@ -148,6 +149,7 @@ func runDeps(cmd *cobra.Command, args []string) error {
 		ChartPath: chartPath,
 		MaxDepth:  cfg.Depth,
 		DryRun:    cfg.DryRun,
+		Warn:      warnTo(cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return fmt.Errorf("resolving dependencies: %w", err)
@@ -178,6 +180,14 @@ func runDeps(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.Version, d.Repository, d.Condition, tags)
 	}
 	return w.Flush()
+}
+
+// warnTo returns a function that writes warnings to w. They go to stderr so
+// that JSON, DOT and SVG on stdout stay valid.
+func warnTo(w io.Writer) func(string) {
+	return func(message string) {
+		_, _ = fmt.Fprintf(w, "Warning: %s\n", message)
+	}
 }
 
 type flatDep struct {

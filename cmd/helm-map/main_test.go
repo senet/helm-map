@@ -73,6 +73,28 @@ func TestExecute_ChartJSONIsValid(t *testing.T) {
 	}
 }
 
+func TestExecute_WarnsOnStderr(t *testing.T) {
+	chart := t.TempDir()
+	metadata := "apiVersion: v2\nname: parent\nversion: 1.0.0\ndependencies:\n  - name: missing\n    version: 1.0.0\n    repository: file://../missing\n"
+	if err := os.WriteFile(filepath.Join(chart, "Chart.yaml"), []byte(metadata), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"chart", "deps"} {
+		t.Run(command, func(t *testing.T) {
+			out, errOut, code := runCLI(t, command, chart, "-o", "json")
+			if code != 0 {
+				t.Fatalf("expected exit code 0, got %d (stderr: %s)", code, errOut)
+			}
+			if !json.Valid([]byte(out)) {
+				t.Errorf("expected valid JSON on stdout, got %q", out)
+			}
+			if !strings.HasPrefix(errOut, "Warning: couldn't load chart missing 1.0.0") {
+				t.Errorf("expected a warning on stderr, got %q", errOut)
+			}
+		})
+	}
+}
+
 func TestExecute_ChartUnsupportedFormat(t *testing.T) {
 	_, errOut, code := runCLI(t, "chart", filepath.Join(testdataDir, "no-deps-chart"), "-o", "yaml")
 	if code == 0 {

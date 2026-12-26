@@ -130,6 +130,17 @@ my-app (Chart 1.0.0)
 └── redis (Chart 17.3.7)  [redis.enabled] [tags: cache]
 ```
 
+## How Subcharts Are Found
+
+For each dependency, helm-map looks for the chart in this order:
+
+1. The directory in a `file://` repository
+2. An unpacked chart in `charts/`
+3. A packaged chart (`.tgz`) in `charts/`, as saved by `helm dependency build`. With a `Chart.lock`, it must be the locked version
+4. The remote repository, unless you pass `--dry-run`
+
+If a chart can't be loaded, helm-map still lists it and prints a warning to stderr, because its own dependencies are missing from the output.
+
 ## Commands
 
 | Command | Description | Status |
@@ -148,7 +159,7 @@ my-app (Chart 1.0.0)
 | `--output, -o` | Output format: terminal, json, dot, svg | terminal |
 | `--depth` | Max dependency depth (0 = unlimited) | 0 |
 | `--with-images` | Include container images in graph | false |
-| `--dry-run` | Resolve deps without hitting cluster | false |
+| `--dry-run` | Resolve deps from local files only, without pulling charts | false |
 | `--namespace, -n` | Override namespace | from `HELM_NAMESPACE` |
 | `--kubeconfig` | Override kubeconfig path | |
 | `--kube-context` | Override Kubernetes context | |
