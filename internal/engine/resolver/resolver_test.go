@@ -232,3 +232,32 @@ func TestResolve_AliasFindsUnpackedSubchart(t *testing.T) {
 		t.Fatalf("expected nested dependency through alias, got %#v", deps[0].Children)
 	}
 }
+
+// Helm stores an aliased dependency under charts/<name>, not charts/<alias>.
+func TestResolve_AliasFindsSubchartByName(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "charts", "mid")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		filepath.Join(root, "Chart.yaml"):  "apiVersion: v2\nname: parent\nversion: 1.0.0\ndependencies:\n  - name: mid\n    version: 0.2.0\n    alias: primary\n",
+		filepath.Join(child, "Chart.yaml"): "apiVersion: v2\nname: mid\nversion: 0.2.0\ndependencies:\n  - name: leaf\n    version: 0.1.0\n",
+	}
+	for path, content := range files {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deps, _, err := resolver.Resolve(resolver.ResolveConfig{ChartPath: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deps) != 1 || deps[0].Alias != "primary" {
+		t.Fatalf("unexpected dependencies: %+v", deps)
+	}
+	if len(deps[0].Children) != 1 || deps[0].Children[0].Name != "leaf" {
+		t.Fatalf("aliased chart lost its subcharts: %+v", deps[0].Children)
+	}
+}

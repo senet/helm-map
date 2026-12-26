@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PLUGIN_VERSION="0.1.3"
+PLUGIN_VERSION="0.1.4"
 PROJECT_NAME="helm-map"
 GITHUB_REPO="senet/helm-map"
 
