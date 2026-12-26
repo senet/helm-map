@@ -355,9 +355,10 @@ Recursively walks a chart's dependency tree starting from `Chart.yaml`. For each
 
 1. Reads the `dependencies` block from `Chart.yaml` (Helm v3/v4 format) or `requirements.yaml` (legacy Helm v2 charts, read-only support)
 2. Checks `Chart.lock` for pinned versions; falls back to version constraint resolution against the repository index
-3. Recursively resolves subcharts in the `charts/` directory
+3. Recursively resolves subcharts in the `charts/` directory, unpacked or packaged as `.tgz`, and pulls the ones that are missing
 4. Respects `condition` and `tags` fields to mark optional/conditional edges
 5. Handles `repository: "file://..."` local chart dependencies
+6. Reports charts that it can't load through `ResolveConfig.Warn`, which the CLI prints to stderr
 
 ```go
 package resolver
