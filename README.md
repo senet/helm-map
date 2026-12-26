@@ -49,7 +49,8 @@ gpg --export > ~/.gnupg/pubring.gpg
 helm plugin install https://github.com/senet/helm-map/releases/latest/download/helm-map.tgz
 ```
 
-Pre-built binaries are downloaded automatically for Linux, macOS, and Windows (amd64/arm64).
+Pre-built binaries are downloaded automatically for Linux and macOS (amd64/arm64), and Windows (amd64).
+On Windows, run the install command from Git Bash, because the install script needs `bash`.
 SHA-256 checksums are verified on every install. If no binary is available for your platform,
 the installer falls back to building from source (requires Go 1.22+).
 

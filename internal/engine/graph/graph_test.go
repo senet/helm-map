@@ -45,6 +45,25 @@ func TestBuildFromDeps_Nested(t *testing.T) {
 	}
 }
 
+func TestBuildFromDeps_SharedSubchartIsLinkedOnce(t *testing.T) {
+	shared := resolver.ResolvedDep{
+		Name: "common", Version: "2.0.0",
+		Children: []resolver.ResolvedDep{{Name: "leaf", Version: "1.0.0"}},
+	}
+	deps := []resolver.ResolvedDep{
+		{Name: "a", Version: "1.0.0", Children: []resolver.ResolvedDep{shared}},
+		{Name: "b", Version: "1.0.0", Children: []resolver.ResolvedDep{shared}},
+	}
+	g := graph.BuildFromDeps(deps, "root", "1.0.0", graph.BuildConfig{PluginVersion: "test"})
+
+	if children := g.Children(graph.ChartNodeID("common", "2.0.0")); len(children) != 1 {
+		t.Errorf("expected common to have 1 child, got %d", len(children))
+	}
+	if len(g.Edges) != 5 {
+		t.Errorf("expected 5 edges, got %d", len(g.Edges))
+	}
+}
+
 func TestRoots(t *testing.T) {
 	deps := []resolver.ResolvedDep{
 		{Name: "sub", Version: "1.0.0"},

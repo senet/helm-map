@@ -23,11 +23,12 @@ builds:
 
 archives:
   - id: default
-    format: tar.gz
+    formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
+      # scripts/install.sh needs the tar.gz. The zip is for manual downloads.
       - goos: windows
-        format: zip
+        formats: [zip, tar.gz]
 
 checksum:
   name_template: "checksums.txt"
