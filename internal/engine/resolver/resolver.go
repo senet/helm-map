@@ -277,14 +277,18 @@ func findChildChartPath(parentPath string, dep Dependency, lockedVersion string,
 		}
 	}
 
-	// Check for unpacked subchart in charts/ directory.
-	subchartName := dep.Name
+	// Check for unpacked subchart in charts/ directory. Helm matches a
+	// dependency by its chart name, so an aliased chart normally lives in
+	// charts/<name>. Fall back to charts/<alias> for charts unpacked that way.
+	subchartNames := []string{dep.Name}
 	if dep.Alias != "" {
-		subchartName = dep.Alias
+		subchartNames = append(subchartNames, dep.Alias)
 	}
-	subPath := filepath.Join(parentPath, "charts", subchartName)
-	if info, err := os.Stat(subPath); err == nil && info.IsDir() {
-		return subPath, noCleanup
+	for _, name := range subchartNames {
+		subPath := filepath.Join(parentPath, "charts", name)
+		if info, err := os.Stat(subPath); err == nil && info.IsDir() {
+			return subPath, noCleanup
+		}
 	}
 
 	// For remote repositories (oci:// or http(s)://), attempt to pull the chart to a temp directory
